@@ -1,0 +1,9 @@
+services:
+  - type: web
+    runtime: node
+    name: full-stack-open-continuous-integration
+    plan: free
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start-prod
+    autoDeployTrigger: 'off'
+    healthCheckPath: /health

@@ -1,0 +1,131 @@
+name: Deployment pipeline
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+jobs:
+  quality:
+    name: Quality checks
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Check style
+        run: npm run lint
+      - name: Run component tests
+        run: npm test
+      - name: Build production bundle
+        run: npm run build
+
+  e2e_tests:
+    name: End-to-end tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Playwright browser
+        run: npx playwright install --with-deps chromium
+      - name: Run end-to-end tests
+        run: npm run test:e2e
+
+  deploy:
+    name: Deploy
+    needs: [quality, e2e_tests]
+    if: ${{ github.event_name == 'push' && !contains(join(github.event.commits.*.message, ' '), '#skip') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      RENDER_DEPLOY_HOOK: ${{ secrets.RENDER_DEPLOY_HOOK }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build for GitHub Pages
+        env:
+          PUBLIC_PATH: /${{ github.event.repository.name }}/
+        run: npm run build
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
+      - name: Trigger optional Render deployment
+        if: ${{ env.RENDER_DEPLOY_HOOK != '' }}
+        run: curl --fail --request POST "$RENDER_DEPLOY_HOOK"
+
+  tag_release:
+    name: Tag release
+    needs: deploy
+    if: ${{ github.event_name == 'push' && !contains(join(github.event.commits.*.message, ' '), '#skip') }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Bump version and push tag
+        uses: anothrNick/github-tag-action@4ed44965e0db8dab2b466a16da04aec3cc312fd8
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEFAULT_BUMP: patch
+          WITH_V: true
+
+  notify_success:
+    name: Notify successful deployment
+    needs: [deploy, tag_release]
+    if: ${{ always() && needs.deploy.result == 'success' && needs.tag_release.result == 'success' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Send success notification
+        uses: sarisia/actions-status-discord@v1.16.0
+        with:
+          webhook: ${{ secrets.DISCORD_WEBHOOK }}
+          ack_no_webhook: true
+          status: Success
+          title: New Pokédex version deployed
+          description: "Commit `${{ github.sha }}` was deployed successfully."
+
+  notify_failure:
+    name: Notify failed build
+    needs: [quality, e2e_tests, deploy]
+    if: ${{ always() && (needs.quality.result == 'failure' || needs.e2e_tests.result == 'failure' || needs.deploy.result == 'failure') }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Send failure notification
+        uses: sarisia/actions-status-discord@v1.16.0
+        with:
+          webhook: ${{ secrets.DISCORD_WEBHOOK }}
+          ack_no_webhook: true
+          status: Failure
+          title: Pokédex pipeline failed
+          description: "Commit `${{ github.sha }}` by `${{ github.actor }}` failed. See `${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`."
