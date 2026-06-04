@@ -14,6 +14,8 @@ This repository contains the Pokédex and CI/CD configuration for the Full Stack
 
 The deployment pipeline runs linting, component tests, a production build, and Playwright end-to-end tests for pushes and pull requests. Successful pushes to `main` deploy to GitHub Pages and receive a patch-version tag. A commit containing `#skip` skips deployment and tagging.
 
+The `main` branch requires the Quality checks and End-to-end tests status checks to pass before changes can be merged.
+
 The app is also ready for Render deployment through `render.yaml`. Add a `RENDER_DEPLOY_HOOK` repository secret to trigger Render after a successful Pages deployment. Add a `DISCORD_WEBHOOK` secret to enable success and failure notifications.
 
 The production Express server exposes:
